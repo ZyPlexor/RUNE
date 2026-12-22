@@ -17,21 +17,29 @@ their own licenses. Each component retains the terms of its original
 license; this file satisfies the attribution requirement of Section 4(d)
 of the Apache License 2.0.
 
-1. Modelo base Qwen3.5-4B
+1. RUNE ALPHA — modelo base Qwen3.5-4B
    Proveedor / Provider: Alibaba Cloud — equipo Qwen
    Repositorio: https://huggingface.co/Qwen/Qwen3.5-4B
    Licencia / License: Apache License 2.0
+   Cuantización GGUF / GGUF quantizer: Unsloth
+   Repositorio de cuantización: https://huggingface.co/unsloth/Qwen3.5-4B-GGUF
 
-2. Cuantización GGUF del modelo base
-   Cuantizador / Quantizer: Unsloth
-   Repositorio: https://huggingface.co/unsloth/Qwen3.5-4B-GGUF
+2. RUNE PRO — modelo base Qwen3.6-35B-A3B (MoE 35B-A3B)
+   Proveedor / Provider: Alibaba Cloud — equipo Qwen
+   Repositorio: https://huggingface.co/Qwen/Qwen3.6-35B-A3B
+   Licencia / License: Apache License 2.0
+   Cuantización GGUF / GGUF quantizer: Unsloth (UD-Q3_K_XL)
+   Repositorio de cuantización: https://huggingface.co/unsloth/Qwen3.6-35B-A3B-GGUF
 
-3. RUNE ALPHA (archivo de pesos GGUF incluido en models/)
-   Metadatos de cabecera personalizados por RUNE Project
-   general.name = "RUNE ALPHA"
-   general.basename = "rune-alpha"
-   general.author = "RUNE Project"
-   general.description = "RUNE ALPHA 4B — Local reasoning and coding model"
+3. Archivos de pesos RUNE ALPHA (rune-alpha.gguf) y RUNE PRO (rune-pro.gguf)
+   Metadatos descriptivos de cabecera personalizados por RUNE Project:
+   - general.name, general.basename, general.author, general.description
+   Los archivos GGUF distribuidos son copias modificadas de los archivos
+   anteriores: se cambiaron únicamente esas claves descriptivas. La
+   arquitectura (general.architecture: qwen35 / qwen35moe), los tensores
+   de pesos y las claves de licencia y atribución no se modificaron.
+   Distribución: https://huggingface.co/Zuz2/RUNE-ALPHA-GGUF
+                 https://huggingface.co/Zuz2/RUNE-PRO-GGUF
 
 No se otorga permiso para usar nombres comerciales, marcas comerciales,
 marcas de servicio o nombres de producto de los licenciantes excepto lo

@@ -15,14 +15,19 @@ RUNE is a 100% local AI assistant for Windows, written in Rust with a Vulkan-acc
 
 - **100% local** — the model runs on your hardware; nothing leaves your machine.
 - **Vulkan GPU inference** (AMD / NVIDIA / Intel) via llama-cpp-2, all 99 layers on VRAM.
-- **200K token context** with no YaRN scaling, Q4_0 KV cache, flash attention, batches of 512.
-- **RUNE ALPHA 4B** — a locally branded GGUF model with custom metadata, bundled through the installer.
+- **Dual model profiles `[ ALPHA | PRO ]`** — switch from the pixel-art toggle in the Core panel:
+  - **RUNE ALPHA** (`models/rune-alpha.gguf`, 4B): 200K token context, 99 GPU layers, Q4_0 KV cache, batch 512.
+  - **RUNE PRO** (`models/rune-pro.gguf`, 35B-A3B MoE): 128K token context, Q4_0 KV cache, batch 512, CPU threads matched to physical cores. Attention layers and KV cache stay in Vulkan VRAM while the MoE expert tensors (`.*_exps.*`) run on CPU/RAM through `tensor_buft_overrides`.
+- **Heavy-model warning** — selecting RUNE PRO before its model is downloaded shows a bilingual amber/red pixel-art warning panel with the real requirements; the download only starts after you confirm.
+- **Natural identity** — the system prompt adapts to the active profile (RUNE ALPHA or RUNE PRO). The model answers naturally without repeating its name in every message, and only introduces itself when asked; identity is protected with `logit_bias`.
 - **Pixel-art UI** — six-frame animated cosmic-cat mascot, VA-11 Hall-A style cabina, pixel frames and dithered starfield background.
 - **Bilingual interface** — runtime `[ ES | EN ]` toggle in the HUD and installer; localized system prompts and labels.
 - **Custom installer** — `RUNE-Setup.exe` with a 3-step flow (Configure → Installing → Complete), Start menu + desktop shortcuts, portable-friendly layout.
 - **Portable by design** — all data (memory, logs, cargo cache, assets, workspace) stays inside the executable's directory using relative paths; nothing is written to `C:\`.
 
 ## Requirements (Steam-style)
+
+### RUNE ALPHA (default, ~2.9 GB download)
 
 | Component | Minimum | Recommended |
 |-----------|---------|-------------|
@@ -31,6 +36,20 @@ RUNE is a 100% local AI assistant for Windows, written in Rust with a Vulkan-acc
 | GPU | Vulkan 1.1 capable, 4 GB VRAM | Vulkan 1.3, 8 GB VRAM (NVIDIA RTX / AMD Radeon / Intel Arc) |
 | Disk | 4 GB free | 6 GB free (model + installer) |
 | CPU | x86-64, 4 cores | x86-64, 8+ cores |
+
+### RUNE PRO — heavy model warning (~16.9 GB download)
+
+> ⚠ **WARNING — HEAVY MODEL (~17 GB):** RUNE PRO requires at least **24–32 GB RAM**, an **8 GB VRAM Vulkan GPU**, and **~22 GB of free disk space**.
+
+| Component | Minimum | Recommended |
+|-----------|---------|-------------|
+| OS | Windows 10 / 11 (64-bit) | Windows 11 (64-bit) |
+| RAM | 24 GB | 32 GB |
+| GPU | Vulkan 1.1+ capable, 8 GB VRAM (attention and KV cache) | Vulkan 1.3, 8 GB+ VRAM |
+| Disk | ~22 GB free | ~24 GB free |
+| CPU | x86-64, 8 cores (MoE experts run on CPU/RAM) | x86-64, 8+ physical cores |
+
+RUNE PRO keeps the attention layers and KV cache on the GPU and offloads the mixture-of-experts tensors (`.*_exps.*`) to system RAM using `tensor_buft_overrides` (`add_cpu_moe_override` in llama-cpp-2). It is a much heavier model than RUNE ALPHA.
 
 ## Installation
 
@@ -61,9 +80,9 @@ cd RUNE
 
 ## First launch
 
-1. Place your `RUNE ALPHA` GGUF model at `models/rune-alpha.gguf`.
-2. Run `rune.exe` (or the Start menu shortcut).
-3. If the model is missing, the "GGUF model missing" screen lets you download it or select a local GGUF file.
+1. Run `rune.exe` (or the Start menu shortcut). RUNE starts with the **ALPHA** profile and, if `models/rune-alpha.gguf` is missing, starts downloading it automatically.
+2. Use the pixel-art `[ ALPHA | PRO ]` toggle in the Core panel to switch profiles.
+3. Selecting **PRO** without `models/rune-pro.gguf` shows the heavy-model warning panel; confirm with `[ Continue download ]` to start the ~17 GB download, or select a local GGUF with `[ Choose GGUF ]`.
 4. Toggle the interface language with `[ ES | EN ]` in the top HUD.
 
 ## Project layout
@@ -76,17 +95,20 @@ RUNE/
 ├── compilar.ps1            # Build script (sets CARGO_HOME, VULKAN_SDK, etc.)
 ├── src/                    # Application source
 │   ├── main.rs
-│   ├── config.rs           # Engine constants, runtime paths, system prompt
-│   ├── brain.rs            # Inference engine thread
+│   ├── config.rs           # Profiles, engine constants, runtime paths, system prompt
+│   ├── brain.rs            # Inference engine thread (ALPHA / PRO profiles)
 │   ├── tools.rs            # Local tool execution
-│   ├── ui.rs               # eframe/egui pixel-art interface
-│   └── model_setup.rs      # GGUF download / local selection
+│   ├── ui.rs               # eframe/egui pixel-art interface, [ ALPHA | PRO ] switch
+│   └── model_setup.rs      # GGUF download / local selection per profile
+├── scripts/                # GGUF branding helper scripts
+│   ├── brand_rune_pro.py   # Safe header-only RUNE PRO metadata rewrite + verification
+│   └── brand_rune_pro.ps1  # PowerShell wrapper
 ├── installer/              # RUNE-Setup.exe source (separate crate)
 │   ├── Cargo.toml
 │   ├── build.rs
 │   └── src/main.rs
 ├── assets/                 # logo.png, cat sprites, rune.ico (generated by build.rs)
-├── models/                 # GGUF weights go here (excluded from git)
+├── models/                 # rune-alpha.gguf / rune-pro.gguf (excluded from git)
 ├── data/                   # Persistent memory (excluded from git)
 ├── logs/                   # Engine logs (excluded from git)
 ├── workspace/              # User working directory (excluded from git)
@@ -98,7 +120,7 @@ RUNE/
 
 ## License
 
-RUNE is licensed under the Apache License 2.0. See [`LICENSE`](./LICENSE) and [`NOTICE`](./NOTICE) for third-party attributions (Qwen / Alibaba Cloud base model, Unsloth quantization).
+RUNE is licensed under the Apache License 2.0. See [`LICENSE`](./LICENSE) and [`NOTICE`](./NOTICE) for third-party attributions (Qwen / Alibaba Cloud base models for RUNE ALPHA and RUNE PRO, Unsloth quantization).
 
 ## Contributing
 

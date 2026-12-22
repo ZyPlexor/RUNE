@@ -1,63 +1,124 @@
 use std::{sync::mpsc::{Receiver, Sender}, time::Instant};
-use crate::{config::{self, RuntimePaths}, memory::{Memory, StoredMessage}};
+use crate::{config::{self, ModelProfile, RuntimePaths}, memory::{Memory, StoredMessage}};
 
 #[derive(Clone, Debug)]
-pub enum Event { Ready, ModelMissing, Error(String), Delta(String), Done, History(Vec<StoredMessage>), Phase(&'static str), Stats(u64) }
-pub enum Command { Prompt(String, bool), Clear, ModelReady, Stop }
+pub enum Event { Ready(ModelProfile), ModelMissing(ModelProfile), Loading(ModelProfile), Error(String), Delta(String), Done, History(Vec<StoredMessage>), Phase(&'static str), Stats(u64) }
+pub enum Command { Prompt(String, bool), SelectProfile(ModelProfile), Clear, ModelReady, Stop }
 
 pub fn run(paths: RuntimePaths, rx: Receiver<Command>, tx: Sender<Event>) {
     let mut memory = Memory::load(paths.memory());
     let _ = tx.send(Event::History(memory.messages.clone()));
-    if !paths.model().is_file() {
-        let _ = tx.send(Event::ModelMissing);
-        loop {
-            match rx.recv() {
-                Ok(Command::ModelReady) if paths.model().is_file() => break,
-                Ok(Command::Stop) | Err(_) => return,
-                _ => {}
+    let mut profile = ModelProfile::Alpha;
+    loop {
+        if !paths.model_for(profile).is_file() {
+            let _ = tx.send(Event::ModelMissing(profile));
+        } else {
+            let _ = tx.send(Event::Loading(profile));
+            // Each session owns its model; unwinding or switching drops the context
+            // before the model and backend. No self-references or leaked allocations.
+            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                engine(&paths, profile, &rx, &tx, &mut memory)
+            }));
+            match result {
+                Ok(Ok(Some(next))) => { profile = next; continue; }
+                Ok(Ok(None)) => return,
+                Ok(Err(msg)) => { let _ = tx.send(Event::Error(msg)); }
+                Err(e) => {
+                    let msg = e.downcast_ref::<String>().map(String::as_str)
+                        .or_else(|| e.downcast_ref::<&str>().copied()).unwrap_or("fallo interno");
+                    let _ = tx.send(Event::Error(format!("{}: fallo del motor: {msg}", profile.label())));
+                }
             }
         }
-    }
-    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| engine(&paths, rx, tx.clone(), &mut memory)));
-    if let Err(e) = result {
-        let msg = e.downcast_ref::<String>().map(String::as_str).or_else(|| e.downcast_ref::<&str>().copied()).unwrap_or("fallo interno");
-        let _ = tx.send(Event::Error(format!("No se pudo iniciar el motor: {msg}")));
+        // Missing files and recoverable loading failures never end the command loop.
+        match wait_for_model(profile, &rx, &tx, &mut memory) {
+            Some(next) => profile = next,
+            None => return,
+        }
     }
 }
 
-fn engine(paths: &RuntimePaths, rx: Receiver<Command>, tx: Sender<Event>, memory: &mut Memory) {
-    use llama_cpp_2::{
-        context::params::{KvCacheType, LlamaContextParams, RopeScalingType},
-        llama_backend::LlamaBackend, llama_batch::LlamaBatch,
-        model::{LlamaChatMessage, LlamaChatTemplate, LlamaModel, params::LlamaModelParams},
-        sampling::LlamaSampler,
-    };
-    let mut backend = LlamaBackend::init().expect("No se pudo inicializar Vulkan");
-    backend.void_logs();
-    let model = LlamaModel::load_from_file(&backend, paths.model(), &LlamaModelParams::default().with_n_gpu_layers(config::N_GPU_LAYERS))
-        .expect("No se pudo cargar models/rune-alpha.gguf");
-    let model: &'static LlamaModel = Box::leak(Box::new(model));
+fn wait_for_model(profile: ModelProfile, rx: &Receiver<Command>, tx: &Sender<Event>, memory: &mut Memory) -> Option<ModelProfile> {
+    loop {
+        match rx.recv() {
+            Ok(Command::SelectProfile(next)) => return Some(next),
+            Ok(Command::ModelReady) => return Some(profile),
+            Ok(Command::Stop) | Err(_) => return None,
+            Ok(Command::Clear) => { memory.clear(); let _ = tx.send(Event::History(Vec::new())); }
+            Ok(Command::Prompt(_, _)) => {
+                let _ = tx.send(Event::Error(format!("{} no está disponible; selecciona un perfil o reintenta con ModelReady", profile.label())));
+            }
+        }
+    }
+}
+
+fn context_params(profile: ModelProfile) -> llama_cpp_2::context::params::LlamaContextParams {
+    use llama_cpp_2::context::params::{KvCacheType, LlamaContextParams, RopeScalingType};
     let params = LlamaContextParams::default()
-        .with_n_ctx(std::num::NonZeroU32::new(config::CONTEXT_TOKENS))
+        .with_n_ctx(std::num::NonZeroU32::new(profile.context_tokens()))
         .with_n_batch(config::N_BATCH).with_n_ubatch(config::N_UBATCH)
         .with_rope_scaling_type(RopeScalingType::None).with_rope_freq_scale(1.0)
         .with_type_k(KvCacheType::Q4_0).with_type_v(KvCacheType::Q4_0)
+        .with_offload_kqv(true).with_op_offload(true)
         .with_flash_attention_policy(llama_cpp_sys_2::LLAMA_FLASH_ATTN_TYPE_ENABLED);
-    let mut ctx = model.new_context(&backend, params).expect("No se pudo reservar el contexto Vulkan");
+    if profile == ModelProfile::Pro {
+        let threads = num_cpus::get_physical().max(1).min(i32::MAX as usize) as i32;
+        params.with_n_threads(threads).with_n_threads_batch(threads)
+    } else { params }
+}
+
+// Do not ban ordinary words such as "pro", "program" or "alpha" globally.
+// Only suppress tokens containing the other complete product name.
+fn blocked_identity_piece(profile: ModelProfile, piece: &str) -> bool {
+    let lower = piece.to_lowercase();
+    let trimmed = lower.trim();
+    config::IDENTITY_BLOCKLIST.iter().any(|name| lower.contains(name))
+        || match profile {
+            ModelProfile::Alpha => lower.contains("rune pro") || lower.contains("rune-pro"),
+            ModelProfile::Pro => lower.contains("rune alpha") || lower.contains("rune-alpha") || trimmed == "alpha",
+        }
+}
+
+fn engine(paths: &RuntimePaths, profile: ModelProfile, rx: &Receiver<Command>, tx: &Sender<Event>, memory: &mut Memory) -> Result<Option<ModelProfile>, String> {
+    use llama_cpp_2::{
+        llama_backend::LlamaBackend, llama_batch::LlamaBatch,
+        model::{LlamaChatMessage, LlamaChatTemplate, LlamaModel, params::LlamaModelParams},
+        sampling::LlamaSampler,
+        token::{LlamaToken, logit_bias::LlamaLogitBias},
+    };
+    let mut backend = LlamaBackend::init().map_err(|e| format!("No se pudo inicializar Vulkan: {e}"))?;
+    backend.void_logs();
+    // add_cpu_moe_override stores pointers into the parameters: pin before
+    // adding overrides and keep the allocation alive throughout model loading.
+    let mut model_params = Box::pin(LlamaModelParams::default().with_n_gpu_layers(config::N_GPU_LAYERS));
+    if profile == ModelProfile::Pro { model_params.as_mut().add_cpu_moe_override(); }
+    let model = LlamaModel::load_from_file(&backend, paths.model_for(profile), model_params.as_ref().get_ref())
+        .map_err(|e| format!("No se pudo cargar {} ({}): {e}", profile.label(), profile.model_rel()))?;
+    let mut ctx = model.new_context(&backend, context_params(profile))
+        .map_err(|e| format!("No se pudo reservar el contexto Vulkan para {}: {e}", profile.label()))?;
     let template = model.chat_template(None).unwrap_or_else(|_| LlamaChatTemplate::new("chatml").expect("plantilla chatml"));
-    let _ = tx.send(Event::Ready);
+    let vocab = model.vocab();
+    let biases: Vec<_> = (0..vocab.n_tokens()).filter_map(|id| {
+        let token = LlamaToken::new(id);
+        if vocab.is_eog(token) || vocab.is_control(token) { return None; }
+        let bytes = vocab.token_to_piece(token, false, None);
+        blocked_identity_piece(profile, &String::from_utf8_lossy(&bytes))
+            .then(|| LlamaLogitBias::new(token, config::LOGIT_BIAS_BLOCK))
+    }).collect();
+    let _ = tx.send(Event::Ready(profile));
 
     while let Ok(cmd) = rx.recv() {
         match cmd {
-            Command::Stop => break,
-            Command::ModelReady => {},
+            Command::Stop => return Ok(None),
+            Command::SelectProfile(next) if next != profile => return Ok(Some(next)),
+            Command::SelectProfile(_) | Command::ModelReady => { let _ = tx.send(Event::Ready(profile)); },
             Command::Clear => { memory.clear(); ctx.clear_kv_cache(); let _ = tx.send(Event::History(Vec::new())); }
             Command::Prompt(user, english) => {
                 let _ = tx.send(Event::Phase("PREPARANDO CONTEXTO"));
                 memory.push("user", &user);
                 memory.save();
                 let mut chat = Vec::new();
-                chat.push(LlamaChatMessage::new("system".into(), config::system_prompt_now(english)).expect("system message"));
+                chat.push(LlamaChatMessage::new("system".into(), config::system_prompt_now(profile, english)).expect("system message"));
                 // Use recent turns only: bounded prompt size and no accidental replay of the current message.
                 let start = memory.messages.len().saturating_sub(13);
                 for msg in memory.messages.iter().skip(start) {
@@ -89,6 +150,7 @@ fn engine(paths: &RuntimePaths, rx: Receiver<Command>, tx: Sender<Event>, memory
                 let _ = tx.send(Event::Phase("RAZONANDO"));
 
                 let mut sampler = LlamaSampler::chain_simple([
+                    LlamaSampler::logit_bias(vocab.n_tokens(), &biases),
                     LlamaSampler::top_k(config::TOP_K), LlamaSampler::top_p(config::TOP_P, 1),
                     LlamaSampler::temp(config::TEMPERATURE), LlamaSampler::dist(rand_seed()),
                 ]);
@@ -126,5 +188,6 @@ fn engine(paths: &RuntimePaths, rx: Receiver<Command>, tx: Sender<Event>, memory
             }
         }
     }
+    Ok(None)
 }
 fn rand_seed() -> u32 { std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().subsec_nanos() }

@@ -15,14 +15,19 @@ RUNE es un asistente de IA 100 % local para Windows, escrito en Rust con un moto
 
 - **100 % local** — el modelo corre en tu hardware; nada sale de tu máquina.
 - **Inferencia por GPU con Vulkan** (AMD / NVIDIA / Intel) vía llama-cpp-2, las 99 capas en VRAM.
-- **Contexto de 200K tokens** sin escalado YaRN, caché KV Q4_0, atención flash y lotes de 512.
-- **RUNE ALPHA 4B** — modelo GGUF con metadatos personalizados de RUNE, distribuido vía instalador.
+- **Perfiles duales `[ ALPHA | PRO ]`** — cambia desde el conmutador pixel art del panel del núcleo:
+  - **RUNE ALPHA** (`models/rune-alpha.gguf`, 4B): contexto de 200K tokens, 99 capas GPU, caché KV Q4_0, lote 512.
+  - **RUNE PRO** (`models/rune-pro.gguf`, 35B-A3B MoE): contexto de 128K tokens, caché KV Q4_0, lote 512, hilos de CPU ajustados a los núcleos físicos. Las capas de atención y la caché KV permanecen en la VRAM de Vulkan mientras los tensores de expertos MoE (`.*_exps.*`) se ejecutan en CPU/RAM mediante `tensor_buft_overrides`.
+- **Advertencia de modelo pesado** — al seleccionar RUNE PRO sin su modelo descargado aparece un panel de advertencia bilingüe con borde ámbar/rojo pixel art y los requisitos reales; la descarga solo comienza tras confirmar.
+- **Identidad natural** — el system prompt se adapta al perfil activo (RUNE ALPHA o RUNE PRO). El modelo responde con naturalidad sin repetir su nombre en cada mensaje, y solo se presenta cuando le preguntan; la identidad está protegida con `logit_bias`.
 - **Interfaz pixel-art** — mascota gatito cósmico animada en seis fotogramas, estilo cabina VA-11 Hall-A, marcos pixel y fondo de estrellas moteado.
 - **Interfaz bilingüe** — cambio de idioma `[ ES | EN ]` en tiempo real en el HUD y en el instalador; system prompt y etiquetas localizados.
 - **Instalador personalizado** — `RUNE-Setup.exe` con flujo de 3 pasos (Configurar → Instalando → Completado), accesos directos en Inicio y Escritorio, diseño portable.
 - **Portable por diseño** — todos los datos (memoria, logs, caché de Cargo, assets, área de trabajo) quedan dentro del directorio del ejecutable usando rutas relativas; nada se escribe en `C:\`.
 
 ## Requisitos (estilo Steam)
+
+### RUNE ALPHA (por defecto, descarga ~2,9 GB)
 
 | Componente | Mínimo | Recomendado |
 |------------|--------|-------------|
@@ -31,6 +36,20 @@ RUNE es un asistente de IA 100 % local para Windows, escrito en Rust con un moto
 | GPU | Vulkan 1.1, 4 GB VRAM | Vulkan 1.3, 8 GB VRAM (NVIDIA RTX / AMD Radeon / Intel Arc) |
 | Disco | 4 GB libres | 6 GB libres (modelo + instalador) |
 | CPU | x86-64, 4 núcleos | x86-64, 8+ núcleos |
+
+### RUNE PRO — advertencia de modelo pesado (descarga ~16,9 GB)
+
+> ⚠ **ADVERTENCIA — MODELO PESADO (~17 GB):** RUNE PRO requiere al menos **24–32 GB de RAM**, una **GPU Vulkan con 8 GB de VRAM** y **~22 GB de espacio libre en disco**.
+
+| Componente | Mínimo | Recomendado |
+|------------|--------|-------------|
+| Sistema | Windows 10 / 11 (64-bit) | Windows 11 (64-bit) |
+| RAM | 24 GB | 32 GB |
+| GPU | Vulkan 1.1+, 8 GB VRAM (atención y caché KV) | Vulkan 1.3, 8 GB+ VRAM |
+| Disco | ~22 GB libres | ~24 GB libres |
+| CPU | x86-64, 8 núcleos (los expertos MoE corren en CPU/RAM) | x86-64, 8+ núcleos físicos |
+
+RUNE PRO mantiene las capas de atención y la caché KV en la GPU y descarga los tensores de mezcla de expertos (`.*_exps.*`) a la RAM del sistema usando `tensor_buft_overrides` (`add_cpu_moe_override` en llama-cpp-2). Es un modelo mucho más pesado que RUNE ALPHA.
 
 ## Instalación
 
@@ -61,9 +80,9 @@ cd RUNE
 
 ## Primer lanzamiento
 
-1. Coloca tu modelo GGUF de RUNE ALPHA en `models/rune-alpha.gguf`.
-2. Ejecuta `rune.exe` (o el acceso directo de Inicio).
-3. Si falta el modelo, la pantalla "GGUF model missing" te permite descargarlo o seleccionar un archivo GGUF local.
+1. Ejecuta `rune.exe` (o el acceso directo de Inicio). RUNE arranca con el perfil **ALPHA** y, si falta `models/rune-alpha.gguf`, inicia su descarga automáticamente.
+2. Usa el conmutador pixel art `[ ALPHA | PRO ]` del panel del núcleo para cambiar de perfil.
+3. Si seleccionas **PRO** sin `models/rune-pro.gguf`, aparece el panel de advertencia de modelo pesado; confirma con `[ Continuar descarga ]` para iniciar la descarga de ~17 GB, o selecciona un GGUF local con `[ Elegir GGUF ]`.
 4. Cambia el idioma de la interfaz con `[ ES | EN ]` en el HUD superior.
 
 ## Estructura del proyecto
@@ -76,17 +95,20 @@ RUNE/
 ├── compilar.ps1            # Script de compilación (CARGO_HOME, VULKAN_SDK, etc.)
 ├── src/                    # Código fuente de la aplicación
 │   ├── main.rs
-│   ├── config.rs           # Constantes del motor, rutas en tiempo de ejecución, system prompt
-│   ├── brain.rs            # Hilo del motor de inferencia
+│   ├── config.rs           # Perfiles, constantes del motor, rutas en tiempo de ejecución, system prompt
+│   ├── brain.rs            # Hilo del motor de inferencia (perfiles ALPHA / PRO)
 │   ├── tools.rs            # Ejecución de herramientas locales
-│   ├── ui.rs               # Interfaz pixel-art con eframe/egui
-│   └── model_setup.rs      # Descarga/selección local de GGUF
+│   ├── ui.rs               # Interfaz pixel-art con eframe/egui, conmutador [ ALPHA | PRO ]
+│   └── model_setup.rs      # Descarga/selección local de GGUF por perfil
+├── scripts/                # Scripts auxiliares para marcar el GGUF
+│   ├── brand_rune_pro.py   # Reescritura segura de metadatos RUNE PRO + verificación
+│   └── brand_rune_pro.ps1  # Envoltorio de PowerShell
 ├── installer/              # Código fuente de RUNE-Setup.exe (crate aparte)
 │   ├── Cargo.toml
 │   ├── build.rs
 │   └── src/main.rs
 ├── assets/                 # logo.png, sprites del gato, rune.ico (generado por build.rs)
-├── models/                 # Pesos GGUF van aquí (excluidos de git)
+├── models/                 # rune-alpha.gguf / rune-pro.gguf (excluidos de git)
 ├── data/                   # Memoria persistente (excluido de git)
 ├── logs/                   # Logs del motor (excluido de git)
 ├── workspace/              # Directorio de trabajo del usuario (excluido de git)
@@ -98,7 +120,7 @@ RUNE/
 
 ## Licencia
 
-RUNE está bajo la Licencia Apache 2.0. Consulta [`LICENSE`](./LICENSE) y [`NOTICE`](./NOTICE) para las atribuciones de terceros (modelo base Qwen / Alibaba Cloud, cuantización de Unsloth).
+RUNE está bajo la Licencia Apache 2.0. Consulta [`LICENSE`](./LICENSE) y [`NOTICE`](./NOTICE) para las atribuciones de terceros (modelos base Qwen / Alibaba Cloud de RUNE ALPHA y RUNE PRO, cuantización de Unsloth).
 
 ## Contribuciones
 
