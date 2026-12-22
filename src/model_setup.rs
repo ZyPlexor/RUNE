@@ -4,10 +4,10 @@ use sha2::{Digest, Sha256};
 use crate::config::RuntimePaths;
 
 /// URL de descarga del GGUF de RUNE ALPHA.
-/// Sustituye este marcador por tu propio enlace tras subir el modelo a Hugging Face.
-const MODEL_DOWNLOAD_URL: &str = "https://huggingface.co";
-const HASH: &str = "b252c5610a42ca82d20fe2a12813e9d069eed89292907e26c783eeb0bc961bc7";
-const SIZE: u64 = 2_912_109_728;
+/// Enlace directo al archivo GGUF publicado, no a la página del repositorio.
+const MODEL_DOWNLOAD_URL: &str = "https://huggingface.co/Zuz2/RUNE-ALPHA-GGUF/resolve/main/rune-alpha.gguf";
+const HASH: &str = "25dc6b1ab9efcbd2ab27a4ae990f08186e35a26cf76c7eb4fe4622845d6b1e96";
+const SIZE: u64 = 2_912_109_856;
 
 pub enum Update { Progress(u64, Option<u64>), Finished(Result<bool, String>) }
 pub enum Source { Download, Local }
