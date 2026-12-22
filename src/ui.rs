@@ -86,7 +86,14 @@ impl App {
     }
     fn events(&mut self) {
         loop { match self.rx.try_recv() {
-            Ok(Event::ModelMissing) => { self.missing = true; self.phase = "FALTA MODELO".into(); }
+            Ok(Event::ModelMissing) => {
+                self.missing = true; self.phase = "FALTA MODELO".into();
+                // Arranca la descarga automáticamente si el modelo falta al abrir RUNE.
+                if !self.model_busy {
+                    self.model_busy = true; self.model_error = None; self.model_progress = (0, None);
+                    model_setup::start(self.paths.clone(), model_setup::Source::Download, self.english, self.model_tx.clone());
+                }
+            }
             Ok(Event::Ready) => { self.ready = true; self.phase = "EN LÍNEA".into(); }
             Ok(Event::Error(e)) => { self.busy = false; self.phase = "ATENCIÓN".into(); self.messages.push(("SYSTEM".into(), e)); self.pet.finished(); }
             Ok(Event::Delta(s)) => { self.phase = "RESPONDIENDO".into(); self.pet.answering(); if let Some((role, text)) = self.messages.last_mut() { if role == "RUNE" { text.push_str(&s); } } }
