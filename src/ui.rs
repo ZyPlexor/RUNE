@@ -86,12 +86,15 @@ impl App {
         let (model_tx, model_rx) = std::sync::mpsc::channel();
         Self { rx, tx, messages: Vec::new(), input: String::new(), pet: Mascot::new(&cc.egui_ctx), phase: "INICIANDO".into(), busy: false, ready: false, speed: 0, disconnected: false, started: Instant::now(), paths, english: false, profile: ModelProfile::Alpha, missing_profile: None, warning: false, model_busy: false, model_target: None, model_progress: (0, None), model_error: None, model_tx, model_rx, logo }
     }
+    fn log(&self, msg: &str) { self.paths.log_line(msg); }
     fn start_model_setup(&mut self, profile: ModelProfile, source: model_setup::Source) {
+        self.log(&format!("start_model_setup({:?})", profile));
         self.model_busy = true; self.model_error = None; self.model_progress = (0, None);
         self.model_target = Some(profile);
         model_setup::start(self.paths.clone(), profile, source, self.english, self.model_tx.clone());
     }
     fn switch_profile(&mut self, target: ModelProfile) {
+        self.log(&format!("switch_profile({:?}) desde {:?}", target, self.profile));
         if target == self.profile { return; }
         self.profile = target; self.warning = false; self.missing_profile = None; self.model_error = None;
         self.ready = false; self.busy = false; self.phase = "CARGANDO".into(); self.pet.thinking();
@@ -99,6 +102,7 @@ impl App {
     }
     /// Pulsación del conmutador `[ ALPHA | PRO ]`: avisa antes de descargar el modelo pesado.
     fn select_profile(&mut self, target: ModelProfile) {
+        self.log(&format!("select_profile({:?}) desde {:?}", target, self.profile));
         if target == self.profile && self.missing_profile.is_none() && !self.warning { return; }
         if !self.paths.model_for(target).is_file() {
             // El motor actual sigue cargado mientras se muestra la advertencia o la pantalla de descarga.
@@ -151,6 +155,7 @@ impl App {
     fn events(&mut self) {
         loop { match self.rx.try_recv() {
             Ok(Event::ModelMissing(p)) => {
+                self.log(&format!("evento ModelMissing({:?}) perfil={:?}", p, self.profile));
                 self.missing_profile = Some(p);
                 if p == self.profile {
                     self.ready = false; self.phase = "FALTA MODELO".into();
@@ -164,8 +169,8 @@ impl App {
                     }
                 }
             }
-            Ok(Event::Loading(p)) => { self.profile = p; self.missing_profile = None; self.ready = false; self.busy = false; self.phase = "CARGANDO".into(); self.pet.thinking(); }
-            Ok(Event::Ready(p)) => { self.profile = p; self.missing_profile = None; self.warning = false; self.ready = true; self.phase = "EN LÍNEA".into(); }
+            Ok(Event::Loading(p)) => { self.log(&format!("evento Loading({:?}) perfil={:?}", p, self.profile)); if p == self.profile { self.missing_profile = None; self.ready = false; self.busy = false; self.phase = "CARGANDO".into(); self.pet.thinking(); } }
+            Ok(Event::Ready(p)) => { self.log(&format!("evento Ready({:?}) perfil={:?}", p, self.profile)); if p == self.profile { self.missing_profile = None; self.warning = false; self.ready = true; self.phase = "EN LÍNEA".into(); } }
             Ok(Event::Error(e)) => { self.busy = false; self.phase = "ATENCIÓN".into(); self.messages.push(("SYSTEM".into(), e)); self.pet.finished(); }
             Ok(Event::Delta(s)) => { self.phase = "RESPONDIENDO".into(); self.pet.answering(); if let Some((role, text)) = self.messages.last_mut() { if role == "RUNE" { text.push_str(&s); } } }
             Ok(Event::Done) => { self.busy = false; self.phase = "EN LÍNEA".into(); self.pet.finished(); }
