@@ -1,0 +1,2 @@
+# RUNE logs directory. Engine logs live here as logs/rune.log.
+# Log files are intentionally excluded from git (/logs/*.log).

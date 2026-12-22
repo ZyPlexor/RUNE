@@ -1,0 +1,2 @@
+# RUNE data directory. Persistent memory lives here as data/memoria.json.
+# JSON data files are intentionally excluded from git (/data/*.json).

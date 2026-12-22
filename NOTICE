@@ -1,0 +1,46 @@
+RUNE — Asistente de IA local / Local AI assistant
+=================================================
+
+RUNE (aplicación y código fuente)
+---------------------------------
+Copyright 2026 RUNE Project
+Licensed under the Apache License, Version 2.0
+http://www.apache.org/licenses/LICENSE-2.0
+
+Este producto incorpora o distribuye componentes de terceros bajo sus
+propias licencias. Cada componente conserva los términos de su licencia
+original; este archivo solo cumple con el requisito de atribución de la
+Sección 4(d) de la Apache License 2.0.
+
+This product incorporates or redistributes third-party components under
+their own licenses. Each component retains the terms of its original
+license; this file satisfies the attribution requirement of Section 4(d)
+of the Apache License 2.0.
+
+1. Modelo base Qwen3.5-4B
+   Proveedor / Provider: Alibaba Cloud — equipo Qwen
+   Repositorio: https://huggingface.co/Qwen/Qwen3.5-4B
+   Licencia / License: Apache License 2.0
+
+2. Cuantización GGUF del modelo base
+   Cuantizador / Quantizer: Unsloth
+   Repositorio: https://huggingface.co/unsloth/Qwen3.5-4B-GGUF
+
+3. RUNE ALPHA (archivo de pesos GGUF incluido en models/)
+   Metadatos de cabecera personalizados por RUNE Project
+   general.name = "RUNE ALPHA"
+   general.basename = "rune-alpha"
+   general.author = "RUNE Project"
+   general.description = "RUNE ALPHA 4B — Local reasoning and coding model"
+
+No se otorga permiso para usar nombres comerciales, marcas comerciales,
+marcas de servicio o nombres de producto de los licenciantes excepto lo
+necesario para describir el origen de la obra y reproducir el contenido
+del archivo NOTICE, tal como lo permite la Sección 6 de la Apache
+License 2.0.
+
+No trademark rights are granted to use the trade names, trademarks,
+service marks, or product names of the licensors, except as required for
+reasonable and customary use in describing the origin of the Work and
+reproducing the content of the NOTICE file, as permitted by Section 6 of
+the Apache License 2.0.

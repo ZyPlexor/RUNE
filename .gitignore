@@ -1,0 +1,25 @@
+# Build artifacts
+/target/
+/installer/target/
+
+# Local Rust tooling and caches (kept outside the repo)
+/.cargo/
+/.cargo-home/
+/.tools/
+/.tmp/
+
+# Distribution binaries (built locally, shipped via GitHub Releases)
+/dist/
+
+# Model weights and runtime data (not part of the source repo)
+/models/*.gguf
+/data/*.json
+/logs/*.log
+
+# Workspace contents (keep .gitkeep only)
+/workspace/*
+!/workspace/.gitkeep
+
+# Project marker and user shortcuts
+.rune-root
+*.lnk

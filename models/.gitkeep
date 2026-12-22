@@ -1,0 +1,2 @@
+# RUNE model directory. Place your RUNE ALPHA GGUF here as models/rune-alpha.gguf.
+# GGUF weights are intentionally excluded from git (/models/*.gguf).
