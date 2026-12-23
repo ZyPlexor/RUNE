@@ -11,13 +11,29 @@ RUNE es un asistente de IA 100 % local para Windows, escrito en Rust con un moto
 [![Apache 2.0](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](./LICENSE)
 [![Windows](https://img.shields.io/badge/platform-Windows%2011-blue?logo=windows)](https://www.microsoft.com/windows)
 
+## GGUF ajustados y manifiestos (compilación local nueva)
+
+RUNE admite los GGUF del cuaderno [finetune_rune_colab.ipynb](scripts/finetune_rune_colab.ipynb). Cuando falta un modelo, consulta el repositorio oficial del perfil, fija una revisión Git y obtiene `rune-alpha.manifest.json` o `rune-pro.manifest.json` y los pesos desde esa misma revisión. Comprueba perfil, nombre, arquitectura admitida, tamaño y SHA-256. Solo un HTTP 404 del manifiesto permite usar el tamaño/hash históricos; un manifiesto inválido o un fallo de red no desactiva la verificación. La confianza procede del repositorio oficial y HTTPS: el manifiesto no es una firma independiente.
+
+- **Modelos ya presentes:** no se reemplazan automáticamente. Para sustituirlos con backup usa [actualizar_modelo_local.ps1](scripts/actualizar_modelo_local.ps1), con RUNE cerrado. El actualizador no actualiza el ejecutable.
+- **Arquitectura real:** se lee `general.architecture` del GGUF. Solo los modelos MoE reciben el override de expertos CPU/RAM; PRO denso no lo recibe. Se admiten `qwen3`, `qwen35` y `qwen35moe`.
+- **Contexto inicial:** RUNE ALPHA usa 204800 tokens (200K) y RUNE PRO 131072 (128K), siempre limitados por el GGUF. La interfaz muestra la configuración cargada; no inventa 128K para un modelo que declara menos. Entrenar a 4096 no valida calidad con contexto largo.
+- **Ajustes opcionales:** `RUNE_CONTEXT_TOKENS` (2048 hasta el contexto nativo, máximo 262144) y `RUNE_GPU_LAYERS` (0–999, por defecto 99 solicitadas). Son solicitudes, no garantía de que quepan en VRAM. Reinicia RUNE tras cambiarlos.
+- **Distribución:** recompila cliente e instalador una vez para instalar este soporte. Las futuras versiones publicadas con manifiesto no necesitan recompilar por cada nuevo hash. Los clientes antiguos siguen usando hashes fijos y deben actualizarse. No se han publicado automáticamente estos cambios.
+
+Ejemplo para iniciar una sesión con menos capas GPU (desde la raíz):
+
+```powershell
+$env:RUNE_GPU_LAYERS = '16'; .\target\release\rune.exe
+```
+
 ## Características
 
 - **100 % local** — el modelo corre en tu hardware; nada sale de tu máquina.
-- **Inferencia por GPU con Vulkan** (AMD / NVIDIA / Intel) vía llama-cpp-2, las 99 capas en VRAM.
+- **Inferencia por GPU con Vulkan** (AMD / NVIDIA / Intel) vía llama-cpp-2; 99 capas solicitadas por defecto, ajustables según el modelo y la VRAM.
 - **Perfiles duales `[ ALPHA | PRO ]`** — cambia desde el conmutador pixel art del panel del núcleo:
-  - **RUNE ALPHA** (`models/rune-alpha.gguf`, 4B): contexto de 200K tokens, 99 capas GPU, caché KV Q4_0, lote 512.
-  - **RUNE PRO** (`models/rune-pro.gguf`, 35B-A3B MoE): contexto de 128K tokens, caché KV Q4_0, lote 512, hilos de CPU ajustados a los núcleos físicos. Las capas de atención y la caché KV permanecen en la VRAM de Vulkan mientras los tensores de expertos MoE (`.*_exps.*`) se ejecutan en CPU/RAM mediante `tensor_buft_overrides`.
+  - **RUNE ALPHA** (`models/rune-alpha.gguf`): original o ajustado, 200K de contexto por defecto (`RUNE ALPHA · 200K`), caché KV Q4_0, lote 512.
+  - **RUNE PRO** (`models/rune-pro.gguf`): MoE histórico o denso ajustado, 128K de contexto por defecto (`RUNE PRO · 128K`), caché KV Q4_0, lote 512. Los ajustes de expertos CPU/RAM y núcleos físicos se aplican solo si el GGUF es MoE.
 - **Advertencia de modelo pesado** — al seleccionar RUNE PRO sin su modelo descargado aparece un panel de advertencia bilingüe con borde ámbar/rojo pixel art y los requisitos reales; la descarga solo comienza tras confirmar.
 - **Identidad natural** — el system prompt se adapta al perfil activo (RUNE ALPHA o RUNE PRO). El modelo responde con naturalidad sin repetir su nombre en cada mensaje, y solo se presenta cuando le preguntan; la identidad está protegida con `logit_bias`.
 - **Interfaz pixel-art** — mascota gatito cósmico animada en seis fotogramas, estilo cabina VA-11 Hall-A, marcos pixel y fondo de estrellas moteado.
@@ -37,7 +53,9 @@ RUNE es un asistente de IA 100 % local para Windows, escrito en Rust con un moto
 | Disco | 4 GB libres | 6 GB libres (modelo + instalador) |
 | CPU | x86-64, 4 núcleos | x86-64, 8+ núcleos |
 
-### RUNE PRO — advertencia de modelo pesado (descarga ~16,9 GB)
+### PRO MoE histórico — estimaciones, no medidas para PRO denso
+
+Las cifras siguientes describen los pesos históricos (~16,9 GB), no los GGUF ajustados del cuaderno. Tamaño, contexto y memoria dependen de cada versión; 8 GB de VRAM no garantizan carga ni inferencia. El manifiesto publicado determina el tamaño real de descarga.
 
 > ⚠ **ADVERTENCIA — MODELO PESADO (~17 GB):** RUNE PRO requiere al menos **24–32 GB de RAM**, una **GPU Vulkan con 8 GB de VRAM** y **~22 GB de espacio libre en disco**.
 

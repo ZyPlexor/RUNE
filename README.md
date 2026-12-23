@@ -11,13 +11,29 @@ RUNE is a 100% local AI assistant for Windows, written in Rust with a Vulkan-acc
 [![Apache 2.0](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](./LICENSE)
 [![Windows](https://img.shields.io/badge/platform-Windows%2011-blue?logo=windows)](https://www.microsoft.com/windows)
 
+## Fine-tuned GGUFs and manifests (new local build)
+
+RUNE supports GGUFs exported by [finetune_rune_colab.ipynb](scripts/finetune_rune_colab.ipynb). When a model is missing, it resolves the profile's official repository to a Git revision and retrieves `rune-alpha.manifest.json` or `rune-pro.manifest.json` and the weights from that same revision. Profile, filename, supported architecture, size and SHA-256 are checked. Only a manifest HTTP 404 allows the legacy pinned size/hash fallback; invalid manifests and network errors never disable verification. Trust comes from the official repository and HTTPS, not an independent manifest signature.
+
+- **Existing weights:** never replaced automatically. Use [actualizar_modelo_local.ps1](scripts/actualizar_modelo_local.ps1) with RUNE closed for a backed-up replacement. That script does not update the executable.
+- **Actual architecture:** reads GGUF `general.architecture`. CPU/RAM expert overrides apply only to MoE models, not dense PRO. Supported: `qwen3`, `qwen35`, `qwen35moe`.
+- **Initial context:** RUNE ALPHA uses 204800 tokens (200K) and RUNE PRO 131072 (128K), always bounded by the GGUF. The UI shows the loaded settings; it does not claim 128K for a model that declares less. Training at 4096 does not establish long-context quality.
+- **Optional settings:** `RUNE_CONTEXT_TOKENS` (2048 up to native context, maximum 262144) and `RUNE_GPU_LAYERS` (0–999, default 99 requested). These are requests, not a guarantee of VRAM fit. Restart RUNE after changes.
+- **Distribution:** build and install this client/installer once. Future manifest-published hashes require no per-model rebuild. Old clients still use fixed hashes and must be updated. These changes are not automatically published.
+
+Example with fewer GPU layers, from the repository root:
+
+```powershell
+$env:RUNE_GPU_LAYERS = '16'; .\target\release\rune.exe
+```
+
 ## Features
 
 - **100% local** — the model runs on your hardware; nothing leaves your machine.
-- **Vulkan GPU inference** (AMD / NVIDIA / Intel) via llama-cpp-2, all 99 layers on VRAM.
+- **Vulkan GPU inference** (AMD / NVIDIA / Intel) via llama-cpp-2; 99 layers requested by default, configurable for the model and available VRAM.
 - **Dual model profiles `[ ALPHA | PRO ]`** — switch from the pixel-art toggle in the Core panel:
-  - **RUNE ALPHA** (`models/rune-alpha.gguf`, 4B): 200K token context, 99 GPU layers, Q4_0 KV cache, batch 512.
-  - **RUNE PRO** (`models/rune-pro.gguf`, 35B-A3B MoE): 128K token context, Q4_0 KV cache, batch 512, CPU threads matched to physical cores. Attention layers and KV cache stay in Vulkan VRAM while the MoE expert tensors (`.*_exps.*`) run on CPU/RAM through `tensor_buft_overrides`.
+  - **RUNE ALPHA** (`models/rune-alpha.gguf`): original or fine-tuned, default 200K context (`RUNE ALPHA · 200K`), Q4_0 KV cache, batch 512.
+  - **RUNE PRO** (`models/rune-pro.gguf`): legacy MoE or fine-tuned dense model, default 128K context (`RUNE PRO · 128K`), Q4_0 KV cache, batch 512. CPU/RAM expert overrides and physical-core thread settings apply only to actual MoE GGUFs.
 - **Heavy-model warning** — selecting RUNE PRO before its model is downloaded shows a bilingual amber/red pixel-art warning panel with the real requirements; the download only starts after you confirm.
 - **Natural identity** — the system prompt adapts to the active profile (RUNE ALPHA or RUNE PRO). The model answers naturally without repeating its name in every message, and only introduces itself when asked; identity is protected with `logit_bias`.
 - **Pixel-art UI** — six-frame animated cosmic-cat mascot, VA-11 Hall-A style cabina, pixel frames and dithered starfield background.
@@ -37,7 +53,9 @@ RUNE is a 100% local AI assistant for Windows, written in Rust with a Vulkan-acc
 | Disk | 4 GB free | 6 GB free (model + installer) |
 | CPU | x86-64, 4 cores | x86-64, 8+ cores |
 
-### RUNE PRO — heavy model warning (~16.9 GB download)
+### Legacy MoE PRO — estimates, not measurements for dense PRO
+
+The figures below refer to the historical ~16.9 GB weights, not the notebook's fine-tuned GGUFs. Size, context and memory depend on the version; 8 GB VRAM does not guarantee loading or inference. The published manifest determines the actual download size.
 
 > ⚠ **WARNING — HEAVY MODEL (~17 GB):** RUNE PRO requires at least **24–32 GB RAM**, an **8 GB VRAM Vulkan GPU**, and **~22 GB of free disk space**.
 

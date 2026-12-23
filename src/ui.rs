@@ -57,6 +57,7 @@ struct App {
     rx: Receiver<Event>, tx: Sender<Command>, messages: Vec<(String, String)>, input: String, pet: Mascot,
     phase: String, busy: bool, ready: bool, speed: u64, disconnected: bool, started: Instant,
     paths: RuntimePaths, english: bool, profile: ModelProfile,
+    runtime: Option<crate::model_info::RuntimeInfo>,
     missing_profile: Option<ModelProfile>, warning: bool,
     model_busy: bool, model_target: Option<ModelProfile>,
     model_progress: (u64, Option<u64>), model_error: Option<String>,
@@ -84,9 +85,12 @@ impl App {
         let logo_img = image::load_from_memory(include_bytes!("../assets/logo.png")).expect("logo PNG inválido").to_rgba8();
         let logo = cc.egui_ctx.load_texture("rune-logo", egui::ColorImage::from_rgba_unmultiplied([logo_img.width() as usize, logo_img.height() as usize], logo_img.as_raw()), TextureOptions::NEAREST);
         let (model_tx, model_rx) = std::sync::mpsc::channel();
-        Self { rx, tx, messages: Vec::new(), input: String::new(), pet: Mascot::new(&cc.egui_ctx), phase: "INICIANDO".into(), busy: false, ready: false, speed: 0, disconnected: false, started: Instant::now(), paths, english: false, profile: ModelProfile::Alpha, missing_profile: None, warning: false, model_busy: false, model_target: None, model_progress: (0, None), model_error: None, model_tx, model_rx, logo }
+        Self { rx, tx, messages: Vec::new(), input: String::new(), pet: Mascot::new(&cc.egui_ctx), phase: "INICIANDO".into(), busy: false, ready: false, speed: 0, disconnected: false, started: Instant::now(), paths, english: false, profile: ModelProfile::Alpha, runtime: None, missing_profile: None, warning: false, model_busy: false, model_target: None, model_progress: (0, None), model_error: None, model_tx, model_rx, logo }
     }
     fn log(&self, msg: &str) { self.paths.log_line(msg); }
+    fn context_tokens(&self) -> u32 {
+        self.runtime.as_ref().map_or(self.profile.context_tokens(), |info| info.context_tokens)
+    }
     fn start_model_setup(&mut self, profile: ModelProfile, source: model_setup::Source) {
         self.log(&format!("start_model_setup({:?})", profile));
         self.model_busy = true; self.model_error = None; self.model_progress = (0, None);
@@ -96,7 +100,7 @@ impl App {
     fn switch_profile(&mut self, target: ModelProfile) {
         self.log(&format!("switch_profile({:?}) desde {:?}", target, self.profile));
         if target == self.profile { return; }
-        self.profile = target; self.warning = false; self.missing_profile = None; self.model_error = None;
+        self.profile = target; self.runtime = None; self.warning = false; self.missing_profile = None; self.model_error = None;
         self.ready = false; self.busy = false; self.phase = "CARGANDO".into(); self.pet.thinking();
         if self.tx.send(Command::SelectProfile(target)).is_err() { self.messages.push(("SYSTEM".into(), SYS_ENGINE.into())); }
     }
@@ -106,7 +110,7 @@ impl App {
         if target == self.profile && self.missing_profile.is_none() && !self.warning { return; }
         if !self.paths.model_for(target).is_file() {
             // El motor actual sigue cargado mientras se muestra la advertencia o la pantalla de descarga.
-            self.profile = target; self.warning = target == ModelProfile::Pro;
+            self.profile = target; self.runtime = None; self.warning = target == ModelProfile::Pro;
             self.missing_profile = Some(target); self.ready = false; self.busy = false;
             self.model_error = None; self.phase = "FALTA MODELO".into();
             return;
@@ -114,7 +118,7 @@ impl App {
         self.switch_profile(target);
     }
     fn back_to_alpha(&mut self) {
-        self.warning = false; self.model_error = None; self.profile = ModelProfile::Alpha; self.busy = false;
+        self.warning = false; self.model_error = None; self.profile = ModelProfile::Alpha; self.runtime = None; self.busy = false;
         if self.paths.model_for(ModelProfile::Alpha).is_file() {
             self.missing_profile = None; self.ready = false; self.phase = "CARGANDO".into(); self.pet.thinking();
             let _ = self.tx.send(Command::SelectProfile(ModelProfile::Alpha));
@@ -136,8 +140,8 @@ impl App {
         let response = egui::Frame::NONE.fill(Color32::from_rgb(28, 16, 12)).inner_margin(16).show(ui, |ui| {
             ui.set_min_width(ui.available_width());
             ui.label(RichText::new(tr(en,
-                "⚠ ADVERTENCIA — MODELO PESADO (~17 GB): RUNE PRO requiere al menos 24–32 GB de RAM, GPU Vulkan con 8 GB de VRAM y ~22 GB de espacio libre en disco. ¿Deseas continuar con la descarga?",
-                "⚠ WARNING — HEAVY MODEL (~17 GB): RUNE PRO requires at least 24–32 GB RAM, an 8 GB VRAM Vulkan GPU, and ~22 GB of free disk space. Do you want to continue downloading?"))
+                "⚠ RUNE PRO: tamaño y requisitos dependen de la versión. El PRO MoE anterior pesa ~17 GB y necesita mucha RAM; un PRO denso puede ser menor. 8 GB de VRAM no garantizan la carga. El progreso mostrará el tamaño verificado del manifiesto. ¿Continuar?",
+                "⚠ RUNE PRO: size and requirements depend on the version. The previous MoE PRO is ~17 GB and needs substantial RAM; a dense PRO may be smaller. 8 GB VRAM does not guarantee loading. Progress will show the manifest-verified size. Continue?"))
                 .size(18.0).strong().color(amber));
             ui.add_space(14.0);
             ui.horizontal_wrapped(|ui| {
@@ -156,8 +160,9 @@ impl App {
         loop { match self.rx.try_recv() {
             Ok(Event::ModelMissing(p)) => {
                 self.log(&format!("evento ModelMissing({:?}) perfil={:?}", p, self.profile));
-                self.missing_profile = Some(p);
                 if p == self.profile {
+                    self.missing_profile = Some(p);
+                    self.runtime = None;
                     self.ready = false; self.phase = "FALTA MODELO".into();
                     // ALPHA se descarga automáticamente si falta; PRO pide confirmación antes.
                     if !self.model_busy {
@@ -170,7 +175,7 @@ impl App {
                 }
             }
             Ok(Event::Loading(p)) => { self.log(&format!("evento Loading({:?}) perfil={:?}", p, self.profile)); if p == self.profile { self.missing_profile = None; self.ready = false; self.busy = false; self.phase = "CARGANDO".into(); self.pet.thinking(); } }
-            Ok(Event::Ready(p)) => { self.log(&format!("evento Ready({:?}) perfil={:?}", p, self.profile)); if p == self.profile { self.missing_profile = None; self.warning = false; self.ready = true; self.phase = "EN LÍNEA".into(); } }
+            Ok(Event::Ready(p, info)) => { self.log(&format!("evento Ready({:?}) perfil={:?}", p, self.profile)); if p == self.profile { self.runtime = Some(info); self.missing_profile = None; self.warning = false; self.ready = true; self.phase = "EN LÍNEA".into(); } }
             Ok(Event::Error(e)) => { self.busy = false; self.phase = "ATENCIÓN".into(); self.messages.push(("SYSTEM".into(), e)); self.pet.finished(); }
             Ok(Event::Delta(s)) => { self.phase = "RESPONDIENDO".into(); self.pet.answering(); if let Some((role, text)) = self.messages.last_mut() { if role == "RUNE" { text.push_str(&s); } } }
             Ok(Event::Done) => { self.busy = false; self.phase = "EN LÍNEA".into(); self.pet.finished(); }
@@ -221,8 +226,9 @@ fn status_label(english: bool, text: &str) -> String {
     }.to_owned()
 }
 
-fn context_label(profile: ModelProfile) -> &'static str {
-    match profile { ModelProfile::Alpha => "200K", ModelProfile::Pro => "128K" }
+fn context_label(tokens: u32) -> String {
+    if tokens % 1024 == 0 { format!("{}K", tokens / 1024) }
+    else { crate::config::format_number(tokens as u64) }
 }
 
 /// Selector pixel art `[ ALPHA | PRO ]` del panel del núcleo.
@@ -394,6 +400,7 @@ impl eframe::App for App {
         let online = self.ready && !self.busy;
         let status = status_label(en, &self.phase);
         let speed = self.speed;
+        let configured_context = self.context_tokens();
         let logo = &self.logo;
         let hud = egui::TopBottomPanel::top("hud").frame(panel_frame()).show(ctx, |ui| {
             ui.horizontal_wrapped(|ui| {
@@ -412,14 +419,16 @@ impl eframe::App for App {
                 language_switch(ui, &mut self.english);
             });
             ui.add_space(8.0);
-            let used = self.messages.iter().map(|(_, s)| s.len()).sum::<usize>() / 4;
-            let context_tokens = self.profile.context_tokens();
+            let char_count = self.messages.iter().map(|(_, s)| s.len()).fold(0usize, usize::saturating_add);
+            let estimated_tokens = i64::try_from(char_count / 4).unwrap_or(i64::MAX);
+            let used = estimated_tokens.max(0);
+            let context_tokens = configured_context;
             ui.horizontal_wrapped(|ui| {
                 ui.label(RichText::new(tr(en, "Contexto estimado", "Estimated context")).color(DIM));
                 let (rect, _) = ui.allocate_exact_size(egui::vec2(150.0, 9.0), egui::Sense::hover());
-                let ratio = (used as f32 / context_tokens as f32).clamp(0.0, 1.0);
+                let ratio = (used as f64 / context_tokens.max(1) as f64).clamp(0.0, 1.0) as f32;
                 for i in 0..20 { let r = egui::Rect::from_min_size(egui::pos2(rect.left() + i as f32 * 7.5, rect.top()), egui::vec2(5.0, 9.0)); ui.painter().rect_filled(r, 0.0, if (i as f32) < ratio * 20.0 { WHITE } else { LAV }); }
-                ui.label(format!("~{} / {}", crate::config::format_number(used as u64), crate::config::format_number(context_tokens as u64)));
+                ui.label(format!("{} / {}", crate::config::format_number(used.unsigned_abs()), crate::config::format_number(context_tokens as u64)));
             });
         });
         draw_pixel_frame(&borders, hud.response.rect, Color32::TRANSPARENT, LAV, ACCENT);
@@ -451,20 +460,24 @@ impl eframe::App for App {
                 ui.label(RichText::new(tr(self.english, "[ Cabina RUNE ]", "[ RUNE Cabin ]")).color(DIM).strong()); ui.add_space(8.0);
                 ui.vertical_centered(|ui| { ui.add(egui::Image::new(self.pet.frame()).fit_to_exact_size(egui::vec2(150.0, 150.0))); ui.add_space(6.0); ui.label(RichText::new(self.pet.label(self.english)).color(WHITE)); });
                 ui.add_space(12.0); ui.separator(); ui.add_space(8.0); ui.label(RichText::new(tr(self.english, "[ Núcleo ]", "[ Core ]")).color(DIM).strong()); ui.add_space(8.0);
-                ui.label(RichText::new(format!("{} · {}", self.profile.label(), context_label(self.profile))).color(WHITE).strong());
+                ui.label(RichText::new(format!("{} · {}", self.profile.label(), context_label(self.context_tokens()))).color(WHITE).strong());
                 ui.add_space(6.0);
                 if let Some(target) = profile_switch(ui, self.profile, !self.model_busy && !self.busy && !self.warning) { self.select_profile(target); }
                 ui.add_space(8.0);
-                let profile = self.profile;
                 let mut lines: Vec<String> = vec![
                     tr(self.english, "Backend: Vulkan", "Backend: Vulkan").to_string(),
                     tr(self.english, "Caché KV: Q4_0", "KV cache: Q4_0").to_string(),
-                    format!("{}: {}", tr(self.english, "Contexto", "Context"), context_label(profile)),
-                    tr(self.english, "Capas GPU: 99", "GPU layers: 99").to_string(),
+                    format!("{}: {}", tr(self.english, "Contexto", "Context"), context_label(self.context_tokens())),
                 ];
-                if profile == ModelProfile::Pro {
-                    lines.push(tr(self.english, "Expertos MoE: CPU/RAM", "MoE experts: CPU/RAM").to_string());
-                    lines.push(format!("{}: {}", tr(self.english, "Hilos CPU", "CPU threads"), num_cpus::get_physical().max(1)));
+                if let Some(info) = &self.runtime {
+                    lines.push(format!("{}: {}", tr(self.english, "Arquitectura", "Architecture"), info.architecture));
+                    lines.push(format!("{}: {}", tr(self.english, "Capas GPU solicitadas", "Requested GPU layers"), info.gpu_layers));
+                    if info.is_moe {
+                        lines.push(tr(self.english, "Expertos MoE: CPU/RAM", "MoE experts: CPU/RAM").to_string());
+                        lines.push(format!("{}: {}", tr(self.english, "Hilos CPU", "CPU threads"), num_cpus::get_physical().max(1)));
+                    } else {
+                        lines.push(tr(self.english, "Modelo denso", "Dense model").to_string());
+                    }
                 }
                 for text in lines { ui.label(RichText::new(text).color(WHITE)); ui.add_space(4.0); }
                 ui.add_space(8.0); ui.separator(); ui.add_space(8.0);
@@ -485,9 +498,9 @@ impl eframe::App for App {
                 ui.add_space(6.0);
                 let gb = model_setup::download_size(missing) as f64 / 1_000_000_000.0;
                 if self.english {
-                    ui.label(format!("Download the model (~{gb:.1} GB) or select a local GGUF file. It will be copied to models/."));
+                    ui.label(format!("Download a model or choose a local GGUF. Previous version: ~{gb:.1} GB; the new version may differ. Progress uses the verified size. Files are copied to models/."));
                 } else {
-                    ui.label(format!("Descarga el modelo (~{gb:.1} GB) o selecciona un archivo GGUF local. Se copiará a models/."));
+                    ui.label(format!("Descarga un modelo o elige un GGUF local. Versión anterior: ~{gb:.1} GB; la nueva puede variar. El progreso usa el tamaño verificado. Se copia a models/."));
                 }
                 ui.add_space(12.0);
                 if pixel_button(ui, tr(self.english, "[ Descargar ]", "[ Download ]"), egui::vec2(150.0, 32.0), !self.model_busy && model_setup::download_size(missing) > 0).clicked() {

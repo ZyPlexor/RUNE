@@ -27,7 +27,7 @@ impl ModelProfile {
     }
 
     pub const fn context_tokens(self) -> u32 {
-        match self { Self::Alpha => CONTEXT_TOKENS, Self::Pro => 131_072 }
+        match self { Self::Alpha => ALPHA_CONTEXT_TOKENS, Self::Pro => PRO_CONTEXT_TOKENS }
     }
 }
 pub const MEMORY_FILE_REL: &str = "data/memoria.json";
@@ -37,8 +37,10 @@ pub const WORKSPACE_REL: &str = "workspace";
 // ── Motor de inferencia (Vulkan / llama-cpp-2) ───────────────────────────────
 /// Todas las capas a VRAM: evita el tráfico por PCIe 3.0.
 pub const N_GPU_LAYERS: u32 = 99;
-/// Contexto solicitado: 200 Ki tokens, sin escalado YaRN.
-pub const CONTEXT_TOKENS: u32 = 204_800;
+/// ALPHA reserva 200K y PRO 128K por defecto (limitado al contexto nativo del GGUF).
+/// RUNE_CONTEXT_TOKENS permite solicitar otro valor dentro del contexto nativo; sin YaRN.
+pub const ALPHA_CONTEXT_TOKENS: u32 = 204_800;
+pub const PRO_CONTEXT_TOKENS: u32 = 131_072;
 /// Flash Attention activado.
 pub const FLASH_ATTN: bool = true;
 /// Cuantización de la caché KV; la disponibilidad de VRAM depende del dispositivo.

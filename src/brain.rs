@@ -2,7 +2,7 @@ use std::{sync::mpsc::{Receiver, Sender}, time::Instant};
 use crate::{config::{self, ModelProfile, RuntimePaths}, memory::{Memory, StoredMessage}};
 
 #[derive(Clone, Debug)]
-pub enum Event { Ready(ModelProfile), ModelMissing(ModelProfile), Loading(ModelProfile), Error(String), Delta(String), Done, History(Vec<StoredMessage>), Phase(&'static str), Stats(u64) }
+pub enum Event { Ready(ModelProfile, crate::model_info::RuntimeInfo), ModelMissing(ModelProfile), Loading(ModelProfile), Error(String), Delta(String), Done, History(Vec<StoredMessage>), Phase(&'static str), Stats(u64) }
 pub enum Command { Prompt(String, bool), SelectProfile(ModelProfile), Clear, ModelReady, Stop }
 
 pub fn run(paths: RuntimePaths, rx: Receiver<Command>, tx: Sender<Event>) {
@@ -52,16 +52,16 @@ fn wait_for_model(profile: ModelProfile, rx: &Receiver<Command>, tx: &Sender<Eve
     }
 }
 
-fn context_params(profile: ModelProfile) -> llama_cpp_2::context::params::LlamaContextParams {
+fn context_params(info: &crate::model_info::RuntimeInfo) -> llama_cpp_2::context::params::LlamaContextParams {
     use llama_cpp_2::context::params::{KvCacheType, LlamaContextParams, RopeScalingType};
     let params = LlamaContextParams::default()
-        .with_n_ctx(std::num::NonZeroU32::new(profile.context_tokens()))
+        .with_n_ctx(std::num::NonZeroU32::new(info.context_tokens))
         .with_n_batch(config::N_BATCH).with_n_ubatch(config::N_UBATCH)
         .with_rope_scaling_type(RopeScalingType::None).with_rope_freq_scale(1.0)
         .with_type_k(KvCacheType::Q4_0).with_type_v(KvCacheType::Q4_0)
         .with_offload_kqv(true).with_op_offload(true)
         .with_flash_attention_policy(llama_cpp_sys_2::LLAMA_FLASH_ATTN_TYPE_ENABLED);
-    if profile == ModelProfile::Pro {
+    if info.is_moe {
         let threads = num_cpus::get_physical().max(1).min(i32::MAX as usize) as i32;
         params.with_n_threads(threads).with_n_threads_batch(threads)
     } else { params }
@@ -86,15 +86,18 @@ fn engine(paths: &RuntimePaths, profile: ModelProfile, rx: &Receiver<Command>, t
         sampling::LlamaSampler,
         token::{LlamaToken, logit_bias::LlamaLogitBias},
     };
+    let info = crate::model_info::RuntimeInfo::inspect(&paths.model_for(profile), profile.context_tokens())?;
+    paths.log_line(&format!("GGUF {}: architecture={}, MoE={}, context={}, GPU layers requested={}",
+        profile.label(), info.architecture, info.is_moe, info.context_tokens, info.gpu_layers));
     let mut backend = LlamaBackend::init().map_err(|e| format!("No se pudo inicializar Vulkan: {e}"))?;
     backend.void_logs();
     // add_cpu_moe_override stores pointers into the parameters: pin before
     // adding overrides and keep the allocation alive throughout model loading.
-    let mut model_params = Box::pin(LlamaModelParams::default().with_n_gpu_layers(config::N_GPU_LAYERS));
-    if profile == ModelProfile::Pro { model_params.as_mut().add_cpu_moe_override(); }
+    let mut model_params = Box::pin(LlamaModelParams::default().with_n_gpu_layers(info.gpu_layers));
+    if info.is_moe { model_params.as_mut().add_cpu_moe_override(); }
     let model = LlamaModel::load_from_file(&backend, paths.model_for(profile), model_params.as_ref().get_ref())
         .map_err(|e| format!("No se pudo cargar {} ({}): {e}", profile.label(), profile.model_rel()))?;
-    let mut ctx = model.new_context(&backend, context_params(profile))
+    let mut ctx = model.new_context(&backend, context_params(&info))
         .map_err(|e| format!("No se pudo reservar el contexto Vulkan para {}: {e}", profile.label()))?;
     let template = model.chat_template(None).unwrap_or_else(|_| LlamaChatTemplate::new("chatml").expect("plantilla chatml"));
     let vocab = model.vocab();
@@ -105,13 +108,13 @@ fn engine(paths: &RuntimePaths, profile: ModelProfile, rx: &Receiver<Command>, t
         blocked_identity_piece(profile, &String::from_utf8_lossy(&bytes))
             .then(|| LlamaLogitBias::new(token, config::LOGIT_BIAS_BLOCK))
     }).collect();
-    let _ = tx.send(Event::Ready(profile));
+    let _ = tx.send(Event::Ready(profile, info.clone()));
 
     while let Ok(cmd) = rx.recv() {
         match cmd {
             Command::Stop => return Ok(None),
             Command::SelectProfile(next) if next != profile => return Ok(Some(next)),
-            Command::SelectProfile(_) | Command::ModelReady => { let _ = tx.send(Event::Ready(profile)); },
+            Command::SelectProfile(_) | Command::ModelReady => { let _ = tx.send(Event::Ready(profile, info.clone())); },
             Command::Clear => { memory.clear(); ctx.clear_kv_cache(); let _ = tx.send(Event::History(Vec::new())); }
             Command::Prompt(user, english) => {
                 let _ = tx.send(Event::Phase("PREPARANDO CONTEXTO"));

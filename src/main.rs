@@ -6,6 +6,8 @@ mod tools;
 mod brain;
 mod ui;
 mod model_setup;
+mod model_manifest;
+mod model_info;
 
 use std::sync::mpsc;
 
